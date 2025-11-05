@@ -1,0 +1,148 @@
+public class App {
+
+  public static final class Request {
+    private final String userId;
+    private final String token;
+    private final String payload;
+
+    private Request(Builder b) {
+      this.userId = b.userId;
+      this.token = b.token;
+      this.payload = b.payload;
+    }
+
+    public String getUserId() { return userId; }
+    public String getToken() { return token; }
+    public String getPayload() { return payload; }
+
+    public static Builder builder() { return new Builder(); }
+
+    public static final class Builder {
+      private String userId;
+      private String token;
+      private String payload;
+
+      public Builder userId(String v) { this.userId = v; return this; }
+      public Builder token(String v) { this.token = v; return this; }
+      public Builder payload(String v) { this.payload = v; return this; }
+      public Request build() { return new Request(this); }
+    }
+  }
+
+  public static final class Response {
+    private final boolean success;
+    private final String message;
+
+    private Response(boolean success, String message) {
+      this.success = success;
+      this.message = message;
+    }
+
+    public static Response ok(String msg) { return new Response(true, msg); }
+    public static Response fail(String msg) { return new Response(false, msg); }
+
+    public boolean isSuccess() { return success; }
+    public String getMessage() { return message; }
+
+    @Override
+    public String toString() {
+      return "Response{success=" + success + ", message='" + message + "'}";
+    }
+  }
+
+  public static final class RequestProcessor {
+    private final Handler first;
+
+    private RequestProcessor(Handler first) { this.first = first; }
+
+    public static RequestProcessor defaultProcessor() {
+      Handler validation = new ValidationHandler();
+      Handler auth = new AuthHandler();
+      Handler business = new BusinessRuleHandler();
+      Handler logging = new LoggingHandler();
+      validation.setNext(auth).setNext(business).setNext(logging);
+      return new RequestProcessor(validation);
+    }
+
+    public Response process(Request request) {
+      return first.handle(request);
+    }
+  }
+
+  interface Handler {
+    Response handle(Request request);
+    Handler setNext(Handler next);
+  }
+
+  abstract static class AbstractHandler implements Handler {
+    private Handler next;
+
+    @Override
+    public Handler setNext(Handler next) {
+      this.next = next;
+      return next;
+    }
+
+    @Override
+    public Response handle(Request request) {
+      Response r = process(request);
+      if (r != null) return r;
+      return (next != null) ? next.handle(request) : Response.ok("OK");
+    }
+
+    protected abstract Response process(Request request);
+  }
+
+  static class ValidationHandler extends AbstractHandler {
+    @Override
+    protected Response process(Request request) {
+      if (request == null || request.getUserId() == null || request.getUserId().isBlank()) {
+        return Response.fail("Requisição inválida: userId ausente.");
+      }
+      if (request.getPayload() == null || request.getPayload().isBlank()) {
+        return Response.fail("Requisição inválida: payload ausente.");
+      }
+      return null;
+    }
+  }
+
+  static class AuthHandler extends AbstractHandler {
+    @Override
+    protected Response process(Request request) {
+      String token = request.getToken();
+      if (token == null || token.isBlank() || !token.startsWith("valid-")) {
+        return Response.fail("Não autenticado: token inválido.");
+      }
+      return null;
+    }
+  }
+
+  static class BusinessRuleHandler extends AbstractHandler {
+    @Override
+    protected Response process(Request request) {
+      if (request.getPayload().contains("\"valor\":") && request.getPayload().contains("10000")) {
+        return Response.fail("Regra de negócio: valor acima do limite permitido.");
+      }
+      return null;
+    }
+  }
+
+  static class LoggingHandler extends AbstractHandler {
+    @Override
+    protected Response process(Request request) {
+      System.out.println("[LOG] user=" + request.getUserId() + " payload=" + request.getPayload());
+      return null;
+    }
+  }
+
+  public static void main(String[] args) {
+    RequestProcessor processor = RequestProcessor.defaultProcessor();
+    Request req = Request.builder()
+        .userId("alice")
+        .token("valid-123")
+        .payload("{\"op\":\"PAGAR\",\"valor\":100}")
+        .build();
+    Response r = processor.process(req);
+    System.out.println(r);
+  }
+}
